@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -176,5 +177,29 @@ func TestSidecarNoSecretLeak(t *testing.T) {
 				t.Fatalf("%s leaked %q in response: %s", method, secret, b)
 			}
 		}
+	}
+}
+
+func TestSidecarMCPHostLifecycle(t *testing.T) {
+	srv := esStub(t)
+	host, port, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(Deps{})
+	// DBX supplies its runtime endpoint and does not open a Workbench session.
+	params := `{"tool":"es_get_cluster_health","arguments":{},"lifecycle":{` +
+		`"connection":{"id":"saved-es","host":"stored.invalid","port":9200,"read_only":true},` +
+		`"runtime":{"host":"` + host + `","port":` + port + `}}}`
+	result, perr := call(t, h, "mcp/call", params)
+	if perr != nil || result["isError"] != false {
+		t.Fatalf("host MCP call failed: result=%+v error=%+v", result, perr)
+	}
+	content, err := json.Marshal(result["content"])
+	if err != nil || !bytes.Contains(content, []byte("es-studio-unit")) {
+		t.Fatalf("unexpected MCP content: %s (%v)", content, err)
+	}
+	if _, ok := h.manager.Get("saved-es"); ok {
+		t.Fatal("host MCP call created a Workbench session")
 	}
 }
