@@ -80,6 +80,7 @@ type callParams struct {
 	Limit        int                 `json:"limit"`        // mon/history, mcp/log
 	Tool         string              `json:"tool"`         // mcp/call
 	Arguments    map[string]any      `json:"arguments"`    // mcp/call
+	Lifecycle    json.RawMessage     `json:"lifecycle"`    // host-managed mcp/call
 	TTLDays      int                 `json:"ttl_days"`     // mcp/grant
 }
 
@@ -166,19 +167,23 @@ func (h *Handler) resolve(p callParams) (connection.Config, *es.Client, *dbxplug
 //   - explicit connection_id / direct override for Workbench UI and smoke tests
 func (h *Handler) configFor(raw json.RawMessage, p callParams) (connection.Config, *es.Client, *dbxpluginsdk.PluginError) {
 	if len(p.Connection) > 0 && string(p.Connection) != "null" {
-		cfg, err := connection.ParseLifecycle(raw)
-		if err != nil {
-			return connection.Config{}, nil, dbxpluginsdk.NewError(-32002, "invalid lifecycle payload: "+err.Error())
-		}
-		client, err := es.NewClient(es.Config{
-			BaseURL: cfg.BaseURL(), Auth: cfg.Auth, Timeout: cfg.Timeout, TLSVerify: cfg.TLSVerify,
-		})
-		if err != nil {
-			return connection.Config{}, nil, dbxpluginsdk.NewError(-32002, "invalid connection target")
-		}
-		return cfg, client, nil
+		return clientForLifecycle(raw)
 	}
 	return h.resolve(p)
+}
+
+func clientForLifecycle(raw json.RawMessage) (connection.Config, *es.Client, *dbxpluginsdk.PluginError) {
+	cfg, err := connection.ParseLifecycle(raw)
+	if err != nil {
+		return connection.Config{}, nil, dbxpluginsdk.NewError(-32002, "invalid lifecycle payload: "+err.Error())
+	}
+	client, err := es.NewClient(es.Config{
+		BaseURL: cfg.BaseURL(), Auth: cfg.Auth, Timeout: cfg.Timeout, TLSVerify: cfg.TLSVerify,
+	})
+	if err != nil {
+		return connection.Config{}, nil, dbxpluginsdk.NewError(-32002, "invalid connection target")
+	}
+	return cfg, client, nil
 }
 
 func requestBody(raw json.RawMessage) []byte {

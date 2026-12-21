@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/t8y2/dbx/plugins/sdk/go/dbx-plugin-sdk"
+	"github.com/xihonglei/es-studio/backend/internal/core/connection"
 	"github.com/xihonglei/es-studio/backend/internal/core/es"
 	"github.com/xihonglei/es-studio/backend/internal/core/permission"
 	"github.com/xihonglei/es-studio/backend/internal/mcp"
@@ -43,16 +44,19 @@ func (h *Handler) mcpCall(p callParams) (any, *dbxpluginsdk.PluginError) {
 	if p.Tool == "" {
 		return nil, dbxpluginsdk.NewError(-32602, "tool is required")
 	}
-	if p.ConnectionID == "" {
-		return nil, dbxpluginsdk.NewError(-32602, "connection_id is required")
-	}
-	cfg, client, perr := h.resolve(p)
+	cfg, client, perr := h.mcpClient(p)
 	if perr != nil {
 		return nil, perr
 	}
 	result, err := h.mcpCaller.Call(context.Background(), cfg, client, p.Tool, p.Arguments)
 	if err != nil {
 		return nil, mcpError(err)
+	}
+	if len(p.Lifecycle) > 0 && string(p.Lifecycle) != "null" {
+		return map[string]any{
+			"content": []map[string]string{{"type": "text", "text": result.Text}},
+			"isError": result.Status < 200 || result.Status >= 300,
+		}, nil
 	}
 	return map[string]any{
 		"tool":        result.Tool,
@@ -68,6 +72,16 @@ func (h *Handler) mcpCall(p callParams) (any, *dbxpluginsdk.PluginError) {
 		},
 		"read_only": true,
 	}, nil
+}
+
+func (h *Handler) mcpClient(p callParams) (connection.Config, *es.Client, *dbxpluginsdk.PluginError) {
+	if len(p.Lifecycle) > 0 && string(p.Lifecycle) != "null" {
+		return clientForLifecycle(p.Lifecycle)
+	}
+	if p.ConnectionID == "" {
+		return connection.Config{}, nil, dbxpluginsdk.NewError(-32602, "connection_id is required")
+	}
+	return h.resolve(p)
 }
 
 // mcpLog returns recent audit rows plus the log file stats.
